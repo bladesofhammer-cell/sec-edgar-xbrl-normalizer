@@ -93,3 +93,15 @@ python -m unittest discover -s . -v
 
 ## Optional x402 Pay-Per-Call Mode
 Built-in `x402_payment.py` middleware supports HTTP `402 Payment Required` USDC micropayments when `X402_ENABLED=true` (see `.env.example`).
+
+---
+
+## Discovery & Ecosystem Links
+
+- **Unified Hub (19 deterministic tools):** https://bladesofhammer-cell.github.io/
+- **Live EDGAR 5-Year & Diff CDN Feed:** https://bladesofhammer-cell.github.io/edgar/
+- **Glama MCP Server:** https://glama.ai/mcp/servers/bladesofhammer-cell/sec-edgar-xbrl-normalizer
+- **RapidAPI (Free 100/mo):** https://rapidapi.com/bladesofhammercell/api/sec-edgar-xbrl-normalizer
+- **A2A v1.0 Agent Card:** https://sec-edgar-xbrl-normalizer.onrender.com/.well-known/agent-card.json
+- **a2acards.com Listing Request:** https://github.com/stliu/a2acards/issues/169
+- **Agent Trust Pulse (6h uptime & latency):** https://bladesofhammer-cell.github.io/benchmark/
