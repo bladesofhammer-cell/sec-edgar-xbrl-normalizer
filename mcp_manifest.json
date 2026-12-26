@@ -1,0 +1,15 @@
+{
+  "name": "sec-edgar-xbrl-normalizer",
+  "version": "1.0.0",
+  "description": "Fetch clean, normalized SEC EDGAR XBRL financial metrics by stock ticker or CIK — zero XBRL parsing required.",
+  "homepage": "https://github.com/bladesofhammer-cell/sec-edgar-xbrl-normalizer",
+  "api_base_url": "https://sec-edgar-xbrl-normalizer.onrender.com",
+  "rapidapi_url": "https://rapidapi.com/bladesofhammercell/api/sec-edgar-xbrl-normalizer",
+  "mcp": {
+    "command": "python",
+    "args": ["mcp_server.py"],
+    "env": {
+      "SEC_NORMALIZER_API_URL": "https://sec-edgar-xbrl-normalizer.onrender.com"
+    }
+  }
+}

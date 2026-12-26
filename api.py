@@ -12,6 +12,7 @@ from fastapi.openapi.utils import get_openapi
 from pydantic import BaseModel
 
 from normalizer import normalize_companyfacts
+from tickers import resolve_ticker_to_cik
 from x402_payment import is_x402_enabled, x402_middleware
 
 # Configuration
@@ -34,10 +35,22 @@ app = FastAPI(
 
 app.middleware("http")(x402_middleware)
 
-# In-memory TTL cache
+# In-memory TTL cache & lightweight usage analytics
 _cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _cache_hits = 0
 _cache_misses = 0
+_total_requests = 0
+_ticker_counts: dict[str, int] = {}
+_endpoint_counts: dict[str, int] = {}
+
+
+def _record_usage(endpoint: str, ticker: Optional[str] = None) -> None:
+    global _total_requests
+    _total_requests += 1
+    _endpoint_counts[endpoint] = _endpoint_counts.get(endpoint, 0) + 1
+    if ticker:
+        t = ticker.strip().upper()
+        _ticker_counts[t] = _ticker_counts.get(t, 0) + 1
 
 
 def _get_from_cache(cik: str) -> Optional[dict[str, Any]]:
@@ -116,12 +129,15 @@ class NormalizedResponse(BaseModel):
 
 
 class CacheStats(BaseModel):
-    """Cache statistics."""
+    """Cache and lightweight usage statistics."""
 
     size: int
     hits: int
     misses: int
     ttl: int
+    total_requests: int = 0
+    endpoint_counts: dict[str, int] = {}
+    top_tickers: dict[str, int] = {}
 
 
 def _parse_metrics(metrics: Optional[str]) -> Optional[list[str]]:
@@ -161,7 +177,40 @@ async def get_companyfacts(
     ),
 ) -> dict[str, Any]:
     """Fetch and normalize companyfacts for a CIK."""
+    _record_usage("/v1/companyfacts/{cik}")
     cik_padded = cik.zfill(10)
+    raw = _get_from_cache(cik_padded)
+    if raw is None:
+        raw = await fetch_companyfacts(cik_padded)
+        _set_in_cache(cik_padded, raw)
+
+    return normalize_companyfacts(
+        raw,
+        metrics=_parse_metrics(metrics),
+        form=form or None,
+        latest_only=latest_only,
+    )
+
+
+@app.get("/v1/ticker/{symbol}", response_model=NormalizedResponse)
+async def get_by_ticker(
+    symbol: str,
+    metrics: Optional[str] = Query(
+        None,
+        description="Comma-separated metric names to include (e.g. revenue,net_income,diluted_eps).",
+    ),
+    form: Optional[str] = Query(
+        "10-K",
+        description="SEC form type to filter by (e.g. 10-K, 10-Q).",
+    ),
+    latest_only: bool = Query(
+        True,
+        description="Return only the latest fact per metric.",
+    ),
+) -> dict[str, Any]:
+    """Resolve a US stock ticker (e.g. AAPL, MSFT) and return normalized SEC EDGAR facts."""
+    _record_usage("/v1/ticker/{symbol}", ticker=symbol)
+    cik_padded = await resolve_ticker_to_cik(symbol)
     raw = _get_from_cache(cik_padded)
     if raw is None:
         raw = await fetch_companyfacts(cik_padded)
@@ -192,6 +241,7 @@ async def post_normalize(
     ),
 ) -> dict[str, Any]:
     """Normalize a supplied companyfacts payload."""
+    _record_usage("/v1/normalize")
     return normalize_companyfacts(
         company_facts.model_dump(),
         metrics=_parse_metrics(metrics),
@@ -202,12 +252,16 @@ async def post_normalize(
 
 @app.get("/v1/metrics", response_model=CacheStats)
 async def get_metrics() -> CacheStats:
-    """Return cache statistics."""
+    """Return cache and lightweight usage statistics."""
+    top = dict(sorted(_ticker_counts.items(), key=lambda kv: kv[1], reverse=True)[:10])
     return CacheStats(
         size=len(_cache),
         hits=_cache_hits,
         misses=_cache_misses,
         ttl=CACHE_TTL,
+        total_requests=_total_requests,
+        endpoint_counts=dict(_endpoint_counts),
+        top_tickers=top,
     )
 
 

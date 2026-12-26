@@ -4,7 +4,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY normalizer.py api.py x402_payment.py ./
+COPY normalizer.py tickers.py api.py x402_payment.py ./
 
 ENV PORT=8000
 EXPOSE 8000
