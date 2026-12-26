@@ -32,6 +32,9 @@ PUBLIC_PATHS = {
     "/docs",
     "/redoc",
     "/openapi.json",
+    "/llms.txt",
+    "/robots.txt",
+    "/.well-known/agent.json",
     "/docs/oauth2-redirect",
     "/favicon.ico",
 }

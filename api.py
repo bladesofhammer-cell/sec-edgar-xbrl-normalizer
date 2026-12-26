@@ -9,6 +9,7 @@ from typing import Any, Optional
 import httpx
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.openapi.utils import get_openapi
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
 from normalizer import normalize_companyfacts
@@ -152,6 +153,96 @@ def _parse_metrics(metrics: Optional[str]) -> Optional[list[str]]:
 async def health() -> dict[str, str]:
     """Public health check endpoint."""
     return {"status": "ok"}
+
+
+@app.get("/llms.txt", response_class=PlainTextResponse)
+async def llms_txt() -> str:
+    """Machine-readable discovery guide for AI agents and LLM crawlers."""
+    base = os.getenv("PUBLIC_BASE_URL", "https://sec-edgar-xbrl-normalizer.onrender.com").rstrip("/")
+    return (
+        "# SEC EDGAR XBRL Normalizer API\n\n"
+        "> Deterministic REST API that converts raw SEC EDGAR XBRL companyfacts JSON into clean, "
+        "normalized US financial metrics with source filing metadata.\n\n"
+        "## Primary Endpoints\n"
+        f"- Ticker lookup: GET {base}/v1/ticker/{{symbol}}?metrics=revenue,net_income,diluted_eps&form=10-K&latest_only=true\n"
+        f"- CIK lookup: GET {base}/v1/companyfacts/{{cik}}?metrics=revenue,net_income&form=10-K&latest_only=true\n"
+        f"- Normalize supplied JSON: POST {base}/v1/normalize\n"
+        f"- Usage & cache metrics: GET {base}/v1/metrics\n"
+        f"- OpenAPI spec: {base}/openapi.json\n"
+        f"- A2A Agent Card: {base}/.well-known/agent.json\n\n"
+        "## Supported Metrics\n"
+        "revenue, net_income, operating_income, gross_profit, total_assets, "
+        "total_liabilities, stockholders_equity, cash_and_equivalents, diluted_eps\n\n"
+        "## Example Call\n"
+        f"GET {base}/v1/ticker/AAPL?metrics=revenue,net_income,diluted_eps\n\n"
+        "## Discovery & Pricing\n"
+        "- GitHub & zero-dependency MCP wrapper: https://github.com/bladesofhammer-cell/sec-edgar-xbrl-normalizer\n"
+        "- RapidAPI (Free 100 calls/month): https://rapidapi.com/bladesofhammercell/api/sec-edgar-xbrl-normalizer\n"
+        f"- x402 pay-per-call enabled: {str(is_x402_enabled()).lower()}\n"
+    )
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse)
+async def robots_txt() -> str:
+    """Allow crawlers and point AI agents to machine-readable discovery files."""
+    base = os.getenv("PUBLIC_BASE_URL", "https://sec-edgar-xbrl-normalizer.onrender.com").rstrip("/")
+    return (
+        "User-agent: *\n"
+        "Allow: /\n\n"
+        f"# Agent & API discovery\n"
+        f"# llms-txt: {base}/llms.txt\n"
+        f"# agent-card: {base}/.well-known/agent.json\n"
+        f"# openapi: {base}/openapi.json\n"
+    )
+
+
+@app.get("/.well-known/agent.json")
+async def agent_card() -> dict[str, Any]:
+    """A2A (Agent2Agent) Agent Card describing this service's capabilities."""
+    base = os.getenv("PUBLIC_BASE_URL", "https://sec-edgar-xbrl-normalizer.onrender.com").rstrip("/")
+    return {
+        "name": "SEC EDGAR XBRL Normalizer",
+        "description": (
+            "Converts raw SEC EDGAR XBRL companyfacts filings into clean, deterministic, "
+            "source-traceable financial JSON by stock ticker or CIK."
+        ),
+        "url": base,
+        "version": "1.0.0",
+        "documentationUrl": f"{base}/docs",
+        "capabilities": {
+            "streaming": False,
+            "pushNotifications": False,
+            "stateTransitionHistory": False,
+        },
+        "defaultInputModes": ["application/json", "text/plain"],
+        "defaultOutputModes": ["application/json"],
+        "skills": [
+            {
+                "id": "ticker-financials",
+                "name": "Get Normalized Financials by Ticker",
+                "description": "Pass a US stock ticker (e.g. AAPL, MSFT) and get normalized 10-K/10-Q metrics with filing dates and US-GAAP source tags.",
+                "tags": ["finance", "sec-edgar", "xbrl", "fundamentals", "stocks"],
+                "examples": [f"GET {base}/v1/ticker/AAPL?metrics=revenue,net_income,diluted_eps"],
+            },
+            {
+                "id": "normalize-companyfacts",
+                "name": "Normalize Supplied companyfacts JSON",
+                "description": "POST raw SEC EDGAR companyfacts JSON and receive normalized deterministic output.",
+                "tags": ["xbrl", "normalization", "json"],
+                "examples": [f"POST {base}/v1/normalize"],
+            },
+        ],
+        "discovery": {
+            "llmsTxt": f"{base}/llms.txt",
+            "openapi": f"{base}/openapi.json",
+            "mcpRepo": "https://github.com/bladesofhammer-cell/sec-edgar-xbrl-normalizer",
+            "rapidapi": "https://rapidapi.com/bladesofhammercell/api/sec-edgar-xbrl-normalizer",
+        },
+        "payments": {
+            "x402Enabled": is_x402_enabled(),
+            "freeTier": "100 requests/month via RapidAPI BASIC plan",
+        },
+    }
 
 
 @app.get("/v1/health")
