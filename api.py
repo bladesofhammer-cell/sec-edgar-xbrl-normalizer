@@ -398,6 +398,71 @@ async def get_metrics() -> CacheStats:
     )
 
 
+# --- A2A v1.0 HTTP+JSON Binding ---
+from a2a_protocol import (
+    a2a_error_response,
+    build_a2a_message_response,
+    extract_a2a_input,
+    task_not_found_response,
+)
+from fastapi import Body
+
+
+@app.post("/message:send")
+async def a2a_message_send(body: dict[str, Any] = Body(...)) -> Any:
+    """A2A v1.0 HTTP+JSON SendMessage endpoint backed by the SEC EDGAR normalizer."""
+    try:
+        skill, data, raw_text, context_id = extract_a2a_input(body)
+    except ValueError as exc:
+        return a2a_error_response(400, -32602, str(exc))
+
+    try:
+        if skill == "normalize-companyfacts" or ("facts" in data and "entityName" in data):
+            metrics = data.get("metrics")
+            if isinstance(metrics, str):
+                metrics = _parse_metrics(metrics)
+            res = normalize_companyfacts(
+                data,
+                metrics=metrics,
+                form=data.get("form", "10-K") or None,
+                latest_only=bool(data.get("latest_only", True)),
+            )
+            _record_usage("/message:send")
+            return build_a2a_message_response(
+                res,
+                f"Normalized companyfacts for {res.get('entity_name', res.get('cik', 'entity'))}.",
+                context_id=context_id,
+            )
+
+        ticker = data.get("ticker") or data.get("symbol") or (raw_text.split()[0] if raw_text and not raw_text.startswith("{") else None)
+        cik = data.get("cik")
+        metrics_param = data.get("metrics")
+        if isinstance(metrics_param, list):
+            metrics_param = ",".join(str(m) for m in metrics_param)
+        form = str(data.get("form", "10-K") or "10-K")
+        latest_only = bool(data.get("latest_only", True))
+
+        if cik:
+            res = await get_companyfacts(str(cik), metrics=metrics_param, form=form, latest_only=latest_only)
+            return build_a2a_message_response(res, f"Returned normalized SEC EDGAR financials for CIK {cik}.", context_id=context_id)
+        if ticker:
+            sym = str(ticker).strip().upper()
+            res = await get_by_ticker(sym, metrics=metrics_param, form=form, latest_only=latest_only)
+            return build_a2a_message_response(res, f"Returned normalized SEC EDGAR financials for {sym}.", context_id=context_id)
+
+        return a2a_error_response(400, -32602, "Provide 'ticker', 'cik', or raw companyfacts JSON ('facts' + 'entityName').")
+    except HTTPException as exc:
+        return a2a_error_response(exc.status_code, -32000, str(exc.detail))
+    except ValueError as exc:
+        return a2a_error_response(400, -32602, str(exc))
+
+
+@app.get("/tasks/{task_id}")
+async def a2a_get_task(task_id: str) -> Any:
+    """A2A v1.0 GetTask endpoint (stateless agent returns TaskNotFound -32001)."""
+    return task_not_found_response(task_id)
+
+
 def custom_openapi() -> dict[str, Any]:
     """Add x402 payment documentation to the generated OpenAPI schema."""
     if app.openapi_schema:

@@ -105,3 +105,12 @@ Built-in `x402_payment.py` middleware supports HTTP `402 Payment Required` USDC 
 - **A2A v1.0 Agent Card:** https://sec-edgar-xbrl-normalizer.onrender.com/.well-known/agent-card.json
 - **a2acards.com Listing Request:** https://github.com/stliu/a2acards/issues/169
 - **Agent Trust Pulse (6h uptime & latency):** https://bladesofhammer-cell.github.io/benchmark/
+
+---
+
+## A2A v1.0 Protocol Endpoints (`HTTP+JSON`)
+
+- `GET /.well-known/agent-card.json` — A2A v1.0 Agent Card
+- `GET /.well-known/agent.json` — Legacy A2A v0.3 Agent Card
+- `POST /message:send` — Stateless A2A `SendMessage` dispatcher backed by the deterministic `/v1/*` handlers
+- `GET /tasks/{id}` — Returns A2A `TaskNotFoundError` (`-32001`, HTTP `404`) because this agent is stateless
