@@ -169,7 +169,8 @@ async def llms_txt() -> str:
         f"- Normalize supplied JSON: POST {base}/v1/normalize\n"
         f"- Usage & cache metrics: GET {base}/v1/metrics\n"
         f"- OpenAPI spec: {base}/openapi.json\n"
-        f"- A2A Agent Card: {base}/.well-known/agent.json\n\n"
+        f"- A2A Agent Card: {base}/.well-known/agent.json\n"
+        f"- A2A v1.0 Agent Card: {base}/.well-known/agent-card.json\n\n"
         "## Supported Metrics\n"
         "revenue, net_income, operating_income, gross_profit, total_assets, "
         "total_liabilities, stockholders_equity, cash_and_equivalents, diluted_eps\n\n"
@@ -192,8 +193,29 @@ async def robots_txt() -> str:
         f"# Agent & API discovery\n"
         f"# llms-txt: {base}/llms.txt\n"
         f"# agent-card: {base}/.well-known/agent.json\n"
+        f"# agent-card-v1: {base}/.well-known/agent-card.json\n"
         f"# openapi: {base}/openapi.json\n"
     )
+
+
+def _self_skills(base: str) -> list[dict[str, Any]]:
+    """Shared A2A skill definitions reused by both agent card endpoints."""
+    return [
+        {
+            "id": "ticker-financials",
+            "name": "Get Normalized Financials by Ticker",
+            "description": "Pass a US stock ticker (e.g. AAPL, MSFT) and get normalized 10-K/10-Q metrics with filing dates and US-GAAP source tags.",
+            "tags": ["finance", "sec-edgar", "xbrl", "fundamentals", "stocks"],
+            "examples": [f"GET {base}/v1/ticker/AAPL?metrics=revenue,net_income,diluted_eps"],
+        },
+        {
+            "id": "normalize-companyfacts",
+            "name": "Normalize Supplied companyfacts JSON",
+            "description": "POST raw SEC EDGAR companyfacts JSON and receive normalized deterministic output.",
+            "tags": ["xbrl", "normalization", "json"],
+            "examples": [f"POST {base}/v1/normalize"],
+        },
+    ]
 
 
 @app.get("/.well-known/agent.json")
@@ -216,22 +238,7 @@ async def agent_card() -> dict[str, Any]:
         },
         "defaultInputModes": ["application/json", "text/plain"],
         "defaultOutputModes": ["application/json"],
-        "skills": [
-            {
-                "id": "ticker-financials",
-                "name": "Get Normalized Financials by Ticker",
-                "description": "Pass a US stock ticker (e.g. AAPL, MSFT) and get normalized 10-K/10-Q metrics with filing dates and US-GAAP source tags.",
-                "tags": ["finance", "sec-edgar", "xbrl", "fundamentals", "stocks"],
-                "examples": [f"GET {base}/v1/ticker/AAPL?metrics=revenue,net_income,diluted_eps"],
-            },
-            {
-                "id": "normalize-companyfacts",
-                "name": "Normalize Supplied companyfacts JSON",
-                "description": "POST raw SEC EDGAR companyfacts JSON and receive normalized deterministic output.",
-                "tags": ["xbrl", "normalization", "json"],
-                "examples": [f"POST {base}/v1/normalize"],
-            },
-        ],
+        "skills": _self_skills(base),
         "discovery": {
             "llmsTxt": f"{base}/llms.txt",
             "openapi": f"{base}/openapi.json",
@@ -242,6 +249,41 @@ async def agent_card() -> dict[str, Any]:
             "x402Enabled": is_x402_enabled(),
             "freeTier": "100 requests/month via RapidAPI BASIC plan",
         },
+    }
+
+
+@app.get("/.well-known/agent-card.json")
+async def agent_card_v1() -> dict[str, Any]:
+    """A2A v1.0 Agent Card (dual-published alongside /.well-known/agent.json)."""
+    base = os.getenv("PUBLIC_BASE_URL", "https://sec-edgar-xbrl-normalizer.onrender.com").rstrip("/")
+    return {
+        "name": "SEC EDGAR XBRL Normalizer",
+        "description": (
+            "Converts raw SEC EDGAR XBRL companyfacts filings into clean, deterministic, "
+            "source-traceable financial JSON by stock ticker or CIK."
+        ),
+        "version": "1.0.0",
+        "supportedInterfaces": [
+            {
+                "url": base,
+                "protocolBinding": "HTTP+JSON",
+                "protocolVersion": "1.0",
+            }
+        ],
+        "documentationUrl": f"{base}/docs",
+        "capabilities": {
+            "streaming": False,
+            "pushNotifications": False,
+            "stateTransitionHistory": False,
+        },
+        "defaultInputModes": ["application/json", "text/plain"],
+        "defaultOutputModes": ["application/json"],
+        "securitySchemes": (
+            {"x402": {"type": "apiKey", "in": "header", "name": "X-PAYMENT"}}
+            if is_x402_enabled()
+            else {}
+        ),
+        "skills": _self_skills(base),
     }
 
 

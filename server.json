@@ -1,0 +1,29 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.bladesofhammer-cell/sec-edgar-xbrl-normalizer",
+  "title": "SEC EDGAR XBRL Normalizer",
+  "description": "Fetch normalized SEC EDGAR XBRL 10-K/10-Q financial metrics by ticker or CIK with filing metadata.",
+  "version": "1.0.0",
+  "websiteUrl": "https://bladesofhammer-cell.github.io/",
+  "repository": {
+    "url": "https://github.com/bladesofhammer-cell/sec-edgar-xbrl-normalizer",
+    "source": "github",
+    "id": "1511997567"
+  },
+  "_meta": {
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "transport": "stdio",
+      "entrypoint": "python mcp_server.py",
+      "restApiUrl": "https://sec-edgar-xbrl-normalizer.onrender.com",
+      "openapiUrl": "https://sec-edgar-xbrl-normalizer.onrender.com/openapi.json",
+      "llmsTxtUrl": "https://sec-edgar-xbrl-normalizer.onrender.com/llms.txt",
+      "agentCardUrl": "https://sec-edgar-xbrl-normalizer.onrender.com/.well-known/agent-card.json",
+      "rapidapiUrl": "https://rapidapi.com/bladesofhammercell/api/sec-edgar-xbrl-normalizer",
+      "glamaUrl": "https://glama.ai/mcp/servers/bladesofhammer-cell/sec-edgar-xbrl-normalizer",
+      "tools": [
+        "get_company_financials"
+      ],
+      "distributionNote": "Run from source via stdio (`python mcp_server.py`) or call the hosted REST API. Add a PyPI/OCI package or /mcp Streamable HTTP endpoint before publishing to registry.modelcontextprotocol.io."
+    }
+  }
+}
