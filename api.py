@@ -1,0 +1,297 @@
+"""FastAPI application for SEC EDGAR XBRL normalizer."""
+
+from __future__ import annotations
+
+import os
+import time
+from typing import Any, Optional
+
+import httpx
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.openapi.utils import get_openapi
+from pydantic import BaseModel
+
+from normalizer import normalize_companyfacts
+from x402_payment import is_x402_enabled, x402_middleware
+
+# Configuration
+SEC_USER_AGENT = os.getenv(
+    "SEC_USER_AGENT",
+    "SEC-EDGAR-XBRL-Normalizer/1.0 (contact@example.com)",
+)
+CACHE_TTL = int(os.getenv("CACHE_TTL", "3600"))  # seconds
+SEC_BASE_URL = "https://data.sec.gov/api/xbrl/companyfacts"
+
+app = FastAPI(
+    title="SEC EDGAR XBRL Normalizer",
+    description=(
+        "Normalize SEC EDGAR XBRL companyfacts data. "
+        "When X402_ENABLED=true, /v1 endpoints require an x402 payment token "
+        "in the X-PAYMENT header or x402_token query parameter."
+    ),
+    version="1.0.0",
+)
+
+app.middleware("http")(x402_middleware)
+
+# In-memory TTL cache
+_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_cache_hits = 0
+_cache_misses = 0
+
+
+def _get_from_cache(cik: str) -> Optional[dict[str, Any]]:
+    """Retrieve raw companyfacts from cache if not expired."""
+    global _cache_hits, _cache_misses
+    if cik in _cache:
+        expiry, data = _cache[cik]
+        if time.time() < expiry:
+            _cache_hits += 1
+            return data
+        else:
+            del _cache[cik]
+    _cache_misses += 1
+    return None
+
+
+def _set_in_cache(cik: str, data: dict[str, Any]) -> None:
+    """Store raw companyfacts in cache with TTL."""
+    _cache[cik] = (time.time() + CACHE_TTL, data)
+
+
+async def fetch_companyfacts(cik: str) -> dict[str, Any]:
+    """Fetch raw companyfacts from SEC EDGAR.
+
+    Args:
+        cik: 10-digit zero-padded CIK.
+
+    Returns:
+        Raw companyfacts JSON as a dictionary.
+
+    Raises:
+        HTTPException: If the CIK is not found or the SEC request fails.
+    """
+    url = f"{SEC_BASE_URL}/CIK{cik}.json"
+    headers = {"User-Agent": SEC_USER_AGENT}
+    async with httpx.AsyncClient() as client:
+        try:
+            resp = await client.get(url, headers=headers)
+        except httpx.RequestError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Failed to fetch companyfacts from SEC: {exc}",
+            )
+        if resp.status_code == 404:
+            raise HTTPException(
+                status_code=404,
+                detail=f"CIK {cik} not found in SEC EDGAR",
+            )
+        if resp.status_code != 200:
+            raise HTTPException(
+                status_code=502,
+                detail=f"SEC EDGAR returned status {resp.status_code}",
+            )
+        return resp.json()
+
+
+# Pydantic models
+class CompanyFacts(BaseModel):
+    """Raw companyfacts JSON from SEC EDGAR."""
+
+    cik: int
+    entityName: str
+    facts: dict[str, Any]
+
+    class Config:
+        extra = "allow"
+
+
+class NormalizedResponse(BaseModel):
+    """Normalized companyfacts response."""
+
+    cik: str
+    entity_name: str
+    metrics: dict[str, Any]
+    missing_metrics: list[str]
+
+
+class CacheStats(BaseModel):
+    """Cache statistics."""
+
+    size: int
+    hits: int
+    misses: int
+    ttl: int
+
+
+def _parse_metrics(metrics: Optional[str]) -> Optional[list[str]]:
+    """Parse a comma-separated metrics query parameter."""
+    if not metrics:
+        return None
+    parsed = [item.strip() for item in metrics.split(",") if item.strip()]
+    return parsed or None
+
+
+@app.get("/health")
+async def health() -> dict[str, str]:
+    """Public health check endpoint."""
+    return {"status": "ok"}
+
+
+@app.get("/v1/health")
+async def health_v1() -> dict[str, str]:
+    """Public health check endpoint under the API prefix."""
+    return {"status": "ok"}
+
+
+@app.get("/v1/companyfacts/{cik}", response_model=NormalizedResponse)
+async def get_companyfacts(
+    cik: str,
+    metrics: Optional[str] = Query(
+        None,
+        description="Comma-separated metric names to include.",
+    ),
+    form: Optional[str] = Query(
+        "10-K",
+        description="SEC form type to filter by (e.g. 10-K, 10-Q).",
+    ),
+    latest_only: bool = Query(
+        True,
+        description="Return only the latest fact per metric.",
+    ),
+) -> dict[str, Any]:
+    """Fetch and normalize companyfacts for a CIK."""
+    cik_padded = cik.zfill(10)
+    raw = _get_from_cache(cik_padded)
+    if raw is None:
+        raw = await fetch_companyfacts(cik_padded)
+        _set_in_cache(cik_padded, raw)
+
+    return normalize_companyfacts(
+        raw,
+        metrics=_parse_metrics(metrics),
+        form=form or None,
+        latest_only=latest_only,
+    )
+
+
+@app.post("/v1/normalize", response_model=NormalizedResponse)
+async def post_normalize(
+    company_facts: CompanyFacts,
+    metrics: Optional[str] = Query(
+        None,
+        description="Comma-separated metric names to include.",
+    ),
+    form: Optional[str] = Query(
+        "10-K",
+        description="SEC form type to filter by (e.g. 10-K, 10-Q).",
+    ),
+    latest_only: bool = Query(
+        True,
+        description="Return only the latest fact per metric.",
+    ),
+) -> dict[str, Any]:
+    """Normalize a supplied companyfacts payload."""
+    return normalize_companyfacts(
+        company_facts.model_dump(),
+        metrics=_parse_metrics(metrics),
+        form=form or None,
+        latest_only=latest_only,
+    )
+
+
+@app.get("/v1/metrics", response_model=CacheStats)
+async def get_metrics() -> CacheStats:
+    """Return cache statistics."""
+    return CacheStats(
+        size=len(_cache),
+        hits=_cache_hits,
+        misses=_cache_misses,
+        ttl=CACHE_TTL,
+    )
+
+
+def custom_openapi() -> dict[str, Any]:
+    """Add x402 payment documentation to the generated OpenAPI schema."""
+    if app.openapi_schema:
+        return app.openapi_schema
+
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=app.routes,
+    )
+
+    components = schema.setdefault("components", {})
+    security_schemes = components.setdefault("securitySchemes", {})
+    security_schemes["X402Payment"] = {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-PAYMENT",
+        "description": (
+            "x402 payment token. Alternatively, pass the token as the "
+            "`x402_token` query parameter. When X402_ENABLED=true, protected "
+            "endpoints return HTTP 402 with payment instructions if the token "
+            "is missing or invalid."
+        ),
+    }
+
+    for path, path_item in schema.get("paths", {}).items():
+        if not path.startswith("/v1/") or path == "/v1/health":
+            continue
+        for method, operation in path_item.items():
+            if method.lower() not in {
+                "get",
+                "post",
+                "put",
+                "patch",
+                "delete",
+                "head",
+                "options",
+            }:
+                continue
+            if not isinstance(operation, dict):
+                continue
+            operation.setdefault("security", []).append({"X402Payment": []})
+            responses = operation.setdefault("responses", {})
+            responses.setdefault(
+                "402",
+                {
+                    "description": "Payment Required",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "error": {
+                                        "type": "string",
+                                        "example": "payment_required",
+                                    },
+                                    "message": {"type": "string"},
+                                    "x402Version": {
+                                        "type": "integer",
+                                        "example": 1,
+                                    },
+                                    "accepts": {
+                                        "type": "array",
+                                        "items": {"type": "object"},
+                                    },
+                                },
+                            }
+                        }
+                    },
+                },
+            )
+
+    schema["x-x402"] = {
+        "enabled": is_x402_enabled(),
+        "header": "X-PAYMENT",
+        "queryParameter": "x402_token",
+        "providerUrlConfigured": bool(os.getenv("X402_PROVIDER_URL")),
+    }
+    app.openapi_schema = schema
+    return schema
+
+
+app.openapi = custom_openapi
